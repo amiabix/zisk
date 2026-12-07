@@ -12,15 +12,18 @@ use zisk_pil::{
     BINARY_LARGE_AIR_IDS, DMA_64_ALIGNED_AIR_IDS, DMA_64_ALIGNED_LARGE_AIR_IDS,
     DMA_64_ALIGNED_MEM_AIR_IDS, DMA_64_ALIGNED_MEM_CPY_AIR_IDS, DMA_64_ALIGNED_MEM_LARGE_AIR_IDS,
     DMA_64_ALIGNED_MEM_SET_AIR_IDS, DMA_AIR_IDS, DMA_PRE_POST_AIR_IDS, DMA_UNALIGNED_AIR_IDS,
-    DOT_BF_16_AIR_IDS, INPUT_DATA_AIR_IDS, JUMP_DEST_AIR_IDS, MEM_AIR_IDS, MEM_ALIGN_AIR_IDS,
-    MEM_ALIGN_BYTE_AIR_IDS, MEM_ALIGN_BYTE_LARGE_AIR_IDS, MEM_ALIGN_LARGE_AIR_IDS,
-    MEM_ALIGN_READ_BYTE_AIR_IDS, MEM_ALIGN_READ_BYTE_LARGE_AIR_IDS, MEM_ALIGN_WRITE_BYTE_AIR_IDS,
-    ROM_AIR_IDS, ROM_DATA_AIR_IDS,
+    DOT_BF_16_AIR_IDS, DOT_F_32_AIR_IDS, INPUT_DATA_AIR_IDS, JUMP_DEST_AIR_IDS, MEM_AIR_IDS,
+    MEM_ALIGN_AIR_IDS, MEM_ALIGN_BYTE_AIR_IDS, MEM_ALIGN_BYTE_LARGE_AIR_IDS,
+    MEM_ALIGN_LARGE_AIR_IDS, MEM_ALIGN_READ_BYTE_AIR_IDS, MEM_ALIGN_READ_BYTE_LARGE_AIR_IDS,
+    MEM_ALIGN_WRITE_BYTE_AIR_IDS, ROM_AIR_IDS, ROM_DATA_AIR_IDS,
 };
-use zisk_precomp_dot_bf16::{DotBf16Collector, DotBf16CounterInputGen, DotBf16Instance};
 use zisk_precomp_dma::{
     Dma64AlignedCollector, Dma64AlignedInstance, DmaCollector, DmaCounterInputGen, DmaInstance,
     DmaPrePostCollector, DmaPrePostInstance, DmaUnalignedCollector, DmaUnalignedInstance,
+};
+use zisk_precomp_dot_bf16::{
+    DotBf16Collector, DotBf16CounterInputGen, DotBf16Instance, DotF32Collector,
+    DotF32CounterInputGen, DotF32Instance,
 };
 use zisk_precomp_evm::{JumpDestCollector, JumpDestCounterInputGen, JumpDestInstance};
 use zisk_sm_arith::{ArithCounterInputGen, ArithFullInstance, ArithInstanceCollector};
@@ -79,6 +82,10 @@ pub struct BuiltinCollectors<F: PrimeField64> {
     pub dot_bf16: Vec<(usize, DotBf16Collector)>,
     /// Experimental `dot_bf16` input generator.
     pub dot_bf16_inputs_generator: DotBf16CounterInputGen<F>,
+    /// Experimental `dot_f32` collectors.
+    pub dot_f32: Vec<(usize, DotF32Collector)>,
+    /// Experimental `dot_f32` input generator.
+    pub dot_f32_inputs_generator: DotF32CounterInputGen<F>,
 }
 
 impl<F: PrimeField64> BuiltinCollectors<F> {
@@ -103,6 +110,8 @@ impl<F: PrimeField64> BuiltinCollectors<F> {
             jump_dest_inputs_generator: JumpDestCounterInputGen::new(BusDeviceMode::InputGenerator),
             dot_bf16: Vec::new(),
             dot_bf16_inputs_generator: DotBf16CounterInputGen::new(BusDeviceMode::InputGenerator),
+            dot_f32: Vec::new(),
+            dot_f32_inputs_generator: DotF32CounterInputGen::new(BusDeviceMode::InputGenerator),
         }
     }
 
@@ -146,6 +155,16 @@ impl<F: PrimeField64> BuiltinCollectors<F> {
                 "DotBf16Instance",
             )?;
             self.dot_bf16.push((global_idx, inst.build_dot_bf16_collector(chunk_id)));
+            return Ok(true);
+        }
+        if air_id == DOT_F_32_AIR_IDS[0] {
+            let inst = downcast::<F, DotF32Instance<F>>(
+                secn_instance,
+                air_id,
+                global_idx,
+                "DotF32Instance",
+            )?;
+            self.dot_f32.push((global_idx, inst.build_dot_f32_collector(chunk_id)));
             return Ok(true);
         }
         Ok(false)

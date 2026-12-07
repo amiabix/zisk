@@ -1,0 +1,7 @@
+[package]
+name = "dot_f32"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ziskos.workspace = true

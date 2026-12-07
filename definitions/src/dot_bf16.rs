@@ -26,12 +26,12 @@ pub const DOT_BF16_MAX_N: u64 = 1 << 20;
 /// The `f32` bits of the result when an input value is ±∞ or NaN: the canonical quiet NaN.
 pub const DOT_BF16_NAN: u32 = 0x7FC0_0000;
 
-/// Words of the accumulator: 576 bits, from 2^-266 up to a sign bit at 2^309.
-const WORDS: usize = 9;
+/// Words of the accumulator: 640 bits, from 2^-298 up to a sign bit at 2^341.
+const WORDS: usize = 10;
 
 /// Binary exponent of the accumulator's least significant bit: the smallest product, of two
-/// smallest BF16 subnormals (2^-133 each).
-const LSB_EXP: i32 = -266;
+/// smallest f32 subnormals (2^-149 each), which also covers BF16's (2^-133 each).
+const LSB_EXP: i32 = -298;
 
 /// Accumulator bit of 2^-149, the smallest `f32` subnormal.
 const F32_MIN_SUBNORMAL_BIT: i32 = -149 - LSB_EXP;
@@ -79,14 +79,14 @@ impl Bf16Accumulator {
 
     /// Adds the exact product of two finite values given as `(negative, significand, exponent)`
     /// parts: two BF16 values ([`bf16_decode`]), or an FP4 weight ([`fp4_weight_decode`]) and
-    /// a BF16 value. The product's significand is below 2^30 and its value below 2^260, and its
-    /// last bit is at most 2^-266, so it fits the accumulator.
+    /// a BF16 value, or two f32 values ([`f32_decode`]). The product's significand is below 2^48
+    /// and its value below 2^260, and its last bit is at most 2^-298, so it fits the accumulator.
     pub fn add_product(&mut self, a: (bool, u32, i32), b: (bool, u32, i32)) {
-        let sig = a.1 as u64 * b.1 as u64; // below 2^30
+        let sig = a.1 as u64 * b.1 as u64; // below 2^48
         if sig == 0 {
             return;
         }
-        let pos = (a.2 + b.2 - LSB_EXP) as usize; // 0..=512 for these formats
+        let pos = (a.2 + b.2 - LSB_EXP) as usize; // 0..=544 for these formats
         let (w, off) = (pos / 64, pos % 64);
         let wide = (sig as u128) << off;
         let parts = [wide as u64, (wide >> 64) as u64];
@@ -248,6 +248,42 @@ pub fn dot_bf16_reference(
     }
 }
 
+// ----- dot_f32: two f32 vectors, the same exact sum and single rounding -----
+
+/// The largest vector length a `dot_f32` call accepts, as for `dot_bf16`.
+pub const DOT_F32_MAX_N: u64 = 1 << 20;
+
+/// The `f32` bits of a `dot_f32` result when an input value is ±∞ or NaN: the canonical quiet NaN.
+pub const DOT_F32_NAN: u32 = DOT_BF16_NAN;
+
+/// A finite f32 value as `(negative, significand, exponent)`, with value
+/// `(-1)^negative · significand · 2^exponent` and `significand < 2^24`. `None` for ±∞ and NaN.
+pub fn f32_decode(b: u32) -> Option<(bool, u32, i32)> {
+    let neg = b >> 31 != 0;
+    let e = ((b >> 23) & 0xff) as i32;
+    let m = b & 0x7f_ffff;
+    match e {
+        0xff => None,
+        0 => Some((neg, m, 1 - 127 - 23)),
+        _ => Some((neg, 0x80_0000 | m, e - 127 - 23)),
+    }
+}
+
+/// The reference semantics of `dot_f32`: the `f32` bits of `Σ x[i]·y[i]` over two vectors of `f32`
+/// bits, computed exactly and rounded once to nearest even. As for `dot_bf16`, an exact zero
+/// gives +0.0 and a ±∞ or NaN input gives [`DOT_F32_NAN`].
+pub fn dot_f32_reference(x: &[u32], y: &[u32]) -> u32 {
+    assert_eq!(x.len(), y.len());
+    let mut acc = Bf16Accumulator::new();
+    for (&a, &b) in x.iter().zip(y) {
+        match (f32_decode(a), f32_decode(b)) {
+            (Some(a), Some(b)) => acc.add_product(a, b),
+            _ => return DOT_F32_NAN,
+        }
+    }
+    acc.to_f32_bits()
+}
+
 // ----- FP4 weights with BF16 activations: MXFP4 (flags = 1) and NVFP4 (flags = 2) -----
 //
 // The weight vector holds E2M1 values (4 bits, two per byte, low nibble first: ±{0, 0.5, 1,
@@ -363,6 +399,90 @@ mod tests {
     extern crate std;
     use super::*;
     use std::vec;
+
+    /// Writes random f32 calls and their reference results to `$DOT_F32_VECTORS`, one call per
+    /// line (`expected n x... y...`), for the assembly emulator's C code to check.
+    #[test]
+    #[ignore = "writes test vectors for emulator-asm/src/dot_f32"]
+    fn write_dot_f32_vectors() {
+        extern crate alloc;
+        use alloc::{format, string::String};
+        let mut seed = 0x6a09_e667_f3bc_c908u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut out = String::new();
+        for k in 0..400usize {
+            let n = [2usize, 6, 64, 768, 3072, 4096][k % 6];
+            let mut v: Vec<u32> = (0..2 * n)
+                .map(|_| {
+                    let r = next();
+                    // exponents 0..=180, subnormals included, so sums stay finite; random signs
+                    (r as u32 & 0x807f_ffff) | (((r >> 32) % 181) as u32) << 23
+                })
+                .collect();
+            if k % 5 < 2 {
+                // cancellation: the second half of x negates the first, against equal y; with
+                // k % 5 = 1 one value is then changed, leaving a tiny remainder
+                let h = n / 2;
+                for i in 0..h {
+                    v[h + i] = v[i] ^ 0x8000_0000;
+                    v[n + h + i] = v[n + i];
+                }
+                if k % 5 == 1 {
+                    v[h] ^= 1;
+                }
+            }
+            let (x, y) = v.split_at(n);
+            out += &format!("{:08x} {n}", dot_f32_reference(x, y));
+            for b in v.iter() {
+                out += &format!(" {b:08x}");
+            }
+            out.push('\n');
+        }
+        std::fs::write(std::env::var("DOT_F32_VECTORS").unwrap(), out).unwrap();
+    }
+
+    /// dot_f32 against an independent exact sum: integer-valued f32 operands make every product
+    /// and the sum exact integers, below 2^53, so the f64 conversion is exact and the f32 one the
+    /// single rounding. Then signed zeros, a subnormal result, a NaN input and an overflow.
+    #[test]
+    fn dot_f32_matches_an_exact_integer_sum() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for n in [1usize, 2, 7, 64, 3072] {
+            for _ in 0..50 {
+                let v = |r: u64| ((r % (1 << 21)) as i64 - (1 << 20)) as f32;
+                let (x, y): (Vec<f32>, Vec<f32>) =
+                    (0..n).map(|_| (v(next()), v(next() >> 3))).unzip();
+                let exact: i128 = x.iter().zip(&y).map(|(a, b)| *a as i128 * *b as i128).sum();
+                assert!(exact.unsigned_abs() < 1 << 53);
+                let want = if exact == 0 { 0 } else { (exact as f64 as f32).to_bits() };
+                let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+                assert_eq!(dot_f32_reference(&bits(&x), &bits(&y)), want, "n={n}");
+            }
+        }
+        let b = |v: f32| v.to_bits();
+        assert_eq!(dot_f32_reference(&[b(-0.0)], &[b(1.0)]), 0);
+        assert_eq!(dot_f32_reference(&[b(3.0), b(-3.0)], &[b(2.0), b(2.0)]), 0);
+        assert_eq!(dot_f32_reference(&[3], &[b(1.0)]), 3);
+        assert_eq!(dot_f32_reference(&[b(1e-30)], &[b(1e-30)]), 0);
+        assert_eq!(dot_f32_reference(&[b(-1e-30)], &[b(1e-30)]), 0x8000_0000);
+        assert_eq!(dot_f32_reference(&[b(1.0), b(f32::NAN)], &[b(1.0), b(1.0)]), DOT_F32_NAN);
+        assert_eq!(dot_f32_reference(&[b(3e38), b(3e38)], &[b(1.0), b(1.0)]), 0x7f80_0000);
+        // One rounding, not two: 1 + 2^-24 + 2^-60 rounds up, where 1 + 2^-24 alone ties to 1
+        let p2 = |e: i32| b(f32::from_bits(((127 + e) as u32) << 23));
+        assert_eq!(dot_f32_reference(&[b(1.0), p2(-24), p2(-60)], &[b(1.0); 3]), 0x3f80_0001);
+        assert_eq!(dot_f32_reference(&[b(1.0), p2(-24)], &[b(1.0); 2]), 0x3f80_0000);
+    }
     use std::vec::Vec;
 
     /// 2^k as a BF16, for k in -133..=127.

@@ -244,6 +244,7 @@ pub fn plan_sec<F: PrimeField64>(
         DMA_POSITION,
         JUMP_DEST_POSITION,
         DOT_BF16_POSITION,
+        DOT_F32_POSITION,
     ] {
         if let Some(counters) = vec_counters.remove(&pos) {
             let planner = BuiltinSMs::<F>::planner_for_position(pos, is_asm_emulator);

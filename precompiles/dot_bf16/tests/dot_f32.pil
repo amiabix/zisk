@@ -1,0 +1,7 @@
+require "dot_bf16/pil/dot_f32.pil"
+
+// Mixed-length calls and padding, without the operation and memory buses
+airgroup DotF32Test {
+    DotBf16Table();
+    DotF32(N: 2**13, with_bus: 0);
+}

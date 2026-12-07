@@ -92,6 +92,13 @@ pub const DOT_BF16_COST: u64 = DMA_COST;
 pub const DOT_BF16_ROW_COST: u64 = 120;
 pub const DOT_BF16_MACS_PER_ROW: u64 = 4;
 
+// Costs for the experimental dot_f32 precompile: the DotF32 air
+// (precompiles/dot_bf16/pil/dot_f32.pil) has 168 columns and one row per word of each vector,
+// 2 multiply-adds.
+pub const DOT_F32_COST: u64 = DMA_COST;
+pub const DOT_F32_ROW_COST: u64 = 168;
+pub const DOT_F32_MACS_PER_ROW: u64 = 2;
+
 // Costs for DMA PrePost (a single instance proves every operation)
 
 pub const DMA_PRE_POST_COST: u64 = 104;

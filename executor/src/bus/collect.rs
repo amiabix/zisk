@@ -16,7 +16,9 @@ use zisk_precomp_dma::DmaCollector;
 use zisk_precomp_dma::DmaCounterInputGen;
 use zisk_precomp_dma::DmaPrePostCollector;
 use zisk_precomp_dma::DmaUnalignedCollector;
-use zisk_precomp_dot_bf16::{DotBf16Collector, DotBf16CounterInputGen};
+use zisk_precomp_dot_bf16::{
+    DotBf16Collector, DotBf16CounterInputGen, DotF32Collector, DotF32CounterInputGen,
+};
 use zisk_precomp_evm::{JumpDestCollector, JumpDestCounterInputGen};
 use zisk_sm_arith::ArithCounterInputGen;
 use zisk_sm_arith::ArithInstanceCollector;
@@ -88,6 +90,12 @@ pub struct StaticDataBusCollect<D, F: PrimeField64> {
     /// Experimental `dot_bf16` input generator.
     dot_bf16_inputs_generator: DotBf16CounterInputGen<F>,
 
+    /// Experimental `dot_f32` collectors.
+    dot_f32_collector: Vec<(usize, DotF32Collector)>,
+
+    /// Experimental `dot_f32` input generator.
+    dot_f32_inputs_generator: DotF32CounterInputGen<F>,
+
     /// Per-precompile collectors + input generators.
     precompiles: PrecompileCollectors<F>,
 
@@ -101,6 +109,7 @@ const ARITH_TYPE: u64 = ZiskOperationType::Arith as u64;
 const DMA_OP_TYPE_ID: u64 = ZiskOperationType::Dma as u64;
 const EVM_OP_TYPE_ID_U64: u64 = ZiskOperationType::Evm as u64;
 const DOT_BF16_OP_TYPE_ID_U64: u64 = ZiskOperationType::DotBf16 as u64;
+const DOT_F32_OP_TYPE_ID_U64: u64 = ZiskOperationType::DotF32 as u64;
 
 impl<F: PrimeField64> StaticDataBusCollect<PayloadType, F> {
     /// Constructs a collector-phase data bus for a single chunk. Each
@@ -160,6 +169,8 @@ impl<F: PrimeField64> StaticDataBusCollect<PayloadType, F> {
             jump_dest_inputs_generator: builtins.jump_dest_inputs_generator,
             dot_bf16_collector: builtins.dot_bf16,
             dot_bf16_inputs_generator: builtins.dot_bf16_inputs_generator,
+            dot_f32_collector: builtins.dot_f32,
+            dot_f32_inputs_generator: builtins.dot_f32_inputs_generator,
             precompiles,
             pending_transfers: VecDeque::with_capacity(64),
         })
@@ -261,6 +272,21 @@ impl<F: PrimeField64> StaticDataBusCollect<PayloadType, F> {
                     }
 
                     self.dot_bf16_inputs_generator.process_data(
+                        &bus_id,
+                        data,
+                        data_ext,
+                        &mut MemCollectorProcessor::new(
+                            &mut self.mem_collector,
+                            &mut self.mem_align_collector,
+                        ),
+                    );
+                }
+                DOT_F32_OP_TYPE_ID_U64 => {
+                    for (_, dot_f32_collector) in &mut self.dot_f32_collector {
+                        dot_f32_collector.process_data(&bus_id, data, data_ext);
+                    }
+
+                    self.dot_f32_inputs_generator.process_data(
                         &bus_id,
                         data,
                         data_ext,
@@ -372,6 +398,10 @@ impl<F: PrimeField64> DataBusTrait<PayloadType, Box<dyn BusDevice<PayloadType>>>
         }
 
         for (id, collector) in self.dot_bf16_collector {
+            result.push((id, Box::new(collector) as Box<dyn BusDevice<PayloadType>>));
+        }
+
+        for (id, collector) in self.dot_f32_collector {
             result.push((id, Box::new(collector) as Box<dyn BusDevice<PayloadType>>));
         }
 

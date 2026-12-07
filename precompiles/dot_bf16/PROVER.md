@@ -1,4 +1,4 @@
-# dot_bf16 prover: short calls (status, 2026-11-30)
+# dot_bf16 and dot_f32 provers (status, 2026-12-07)
 
 ## Lengths the stories260K BF16 guest emits
 
@@ -31,7 +31,7 @@ One `DotBf16` air for all lengths; no separate short class.
 - Column count unchanged (97), widths in the same positions, so `PACKED_INFO` is unchanged;
   `traces.rs` row renamed `ce→mac`, `rem_inv→nr` by hand.
 
-## Tests written (not run, see blocker)
+## Tests
 
 - `src/dot_bf16_tests.rs`: rows per call; random calls vs the reference at 4, 64, 172, 2560, 4096
   values; edge results (cancellation, sign, subnormals, carry-out, largest finite, last word only)
@@ -44,18 +44,43 @@ One `DotBf16` air for all lengths; no separate short class.
   past the vectors, changed operand, changed operand + product, out-of-order words, ±1 ulp, sign,
   window, bucket sum, early end, and the existing long-call forgeries plus n = 2564.
 
-## Blocker
+## dot_f32
 
-In this session `cargo` (test/check) and `node …/pil2-compiler/src/pil.js` were denied by the tool
-permission policy, so **nothing above has been compiled or run**, and `PILOUT_HASH` in
-`pil/src/pil_helpers/traces.rs` is still the pre-change hash. To finish:
+The same bucket accumulator over two f32 vectors (`pil/dot_f32.pil`, `src/dot_f32.rs`,
+`src/dot_f32_family.rs`; opcode `0xc4`, syscall `SYSCALL_DOT_F32_ID` = `0x824`). It proves
+`RNE_f32(Σ x[i]·y[i])` with the products and the sum exact, for n even in [2, 4096], flags = block =
+out = 0, finite inputs and a finite result.
+
+- A row reads one word of each vector: 2 multiply-adds. A call is `max(n/2, 34)` rows.
+- A product's significand (below 2^48) is split into three 16-bit limbs, each sent to its own
+  bucket (`pos / 16 + l`), so every bus value stays below 2^31 and every bucket sum below 2^43:
+  the field (Goldilocks) never sees a whole product times its shift. 34 buckets, the accumulator's
+  f32 subnormal lsb at bit 149, carries range-checked to 2^47.
+- It shares `DotBf16Table` (exponent, position and shift lookups) with dot_bf16.
+- 168 columns (87 stage 1, 75 stage 2, 6 quotient), `DotF32(N: 2**21)` in `pil/zisk.pil`.
+- Emulators: `core/src/operations/dot_f32.rs` (Rust, all three modes) and
+  `emulator-asm/src/dot_f32/` (assembly; the C core is the reference's exact accumulator).
+
+## Status
+
+Run and passing (2026-12-07):
 
 ```sh
-cargo test --offline -p zisk-precomp-dot-bf16          # writes target/pilc/dot_bf16_witness.json
-node precompiles/dot_bf16/tests/dot_bf16_constraints.cjs <dir with node_modules/pil2-compiler> <std pil dir>
-cargo test --offline -p zisk-core dot_bf16 && cargo check --offline -p zisk-executor
-target/pilc/compile.sh full   # then regenerate pil_helpers (PILOUT_HASH) from the new pilout
+cargo test -p zisk-definitions -p zisk-precomp-dot-bf16      # references, witnesses, planner
+cargo test -p zisk-core dot_                                 # emulator modes, minimal trace
+node precompiles/dot_bf16/tests/dot_bf16_constraints.cjs <pil2-compiler dir> <std pil dir>
+node precompiles/dot_bf16/tests/dot_f32_constraints.cjs  <pil2-compiler dir> <std pil dir>
+# dot_f32 against the Rust state machine's rows:
+cargo test -p zisk-precomp-dot-bf16 write_rows_for_the_constraint_check -- --ignored
+DOT_F32_RUST_ROWS=1 node precompiles/dot_bf16/tests/dot_f32_constraints.cjs <…> <…>
 ```
 
-No ZisK proof (CPU or GPU) has been generated for any length; no proving key exists for this air
-here. Instance memory and RTX 5090 fit are unmeasured.
+- dot_bf16: 96 constraints on 2,048 rows, 28 forgeries rejected.
+- dot_f32: 99 constraints on 8,192 rows, 19 forgeries rejected; the Rust state machine's 4,284
+  rows equal the checked witness; results equal `dot_f32_reference`.
+- `test-artifacts/programs/syscalls/dot_f32` runs on the Rust and assembly emulators (5,169,739
+  steps, one `DotF32` instance planned by `cargo-zisk execute`).
+- `pil/src/pil_helpers/traces.rs` is regenerated from the current PIL (`PILOUT_HASH` matches).
+
+No proof (CPU or GPU) has been generated for either air yet; the proving key that includes them
+is being built. Instance memory and RTX 5090 fit are unmeasured.

@@ -2540,6 +2540,7 @@ impl<'a> Emu<'a> {
         if (instruction.op_type > ZiskOperationType::Internal
             && instruction.op_type < ZiskOperationType::FcallParam)
             || instruction.op_type == ZiskOperationType::DotBf16
+            || instruction.op_type == ZiskOperationType::DotF32
         {
             let operation_payload: &[u64] = OperationBusData::write_instruction_payload(
                 instruction,
@@ -2619,6 +2620,7 @@ impl<'a> Emu<'a> {
         if (instruction.op_type > ZiskOperationType::Internal
             && instruction.op_type < ZiskOperationType::FcallParam)
             || instruction.op_type == ZiskOperationType::DotBf16
+            || instruction.op_type == ZiskOperationType::DotF32
         {
             let operation_payload: &[u64] = OperationBusData::write_instruction_payload(
                 instruction,
@@ -2758,6 +2760,7 @@ impl<'a> Emu<'a> {
         if (instruction.op_type > ZiskOperationType::Internal
             && instruction.op_type < ZiskOperationType::FcallParam)
             || instruction.op_type == ZiskOperationType::DotBf16
+            || instruction.op_type == ZiskOperationType::DotF32
         {
             let operation_payload: &[u64] = OperationBusData::write_instruction_payload(
                 instruction,

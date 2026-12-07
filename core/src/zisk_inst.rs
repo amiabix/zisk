@@ -98,6 +98,7 @@ pub enum ZiskOperationType {
     // Experimental, emulator only (no state machine yet). Kept last so the ids above don't move
     DotF8,
     DotBf16,
+    DotF32,
 }
 
 pub const NONE_OP_TYPE_ID: u32 = ZiskOperationType::None as u32;
@@ -122,6 +123,7 @@ pub const BLAKE3_OP_TYPE_ID: u32 = ZiskOperationType::Blake3 as u32;
 pub const BLAKE2S_OP_TYPE_ID: u32 = ZiskOperationType::Blake2s as u32;
 pub const POSEIDON2_KOALABEAR_OP_TYPE_ID: u32 = ZiskOperationType::Poseidon2KoalaBear as u32;
 pub const DOT_BF16_OP_TYPE_ID: u32 = ZiskOperationType::DotBf16 as u32;
+pub const DOT_F32_OP_TYPE_ID: u32 = ZiskOperationType::DotF32 as u32;
 
 /// ZisK instruction definition
 ///

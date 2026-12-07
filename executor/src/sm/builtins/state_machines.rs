@@ -8,7 +8,7 @@ use proofman_fields::PrimeField64;
 use std::borrow::Cow;
 use std::sync::Arc;
 use zisk_precomp_dma::DmaManager;
-use zisk_precomp_dot_bf16::DotBf16Manager;
+use zisk_precomp_dot_bf16::{DotBf16Manager, DotF32Manager};
 use zisk_precomp_evm::JumpDestManager;
 use zisk_sm_arith::ArithSM;
 use zisk_sm_binary::BinarySM;
@@ -23,10 +23,10 @@ use zisk_pil::{
     BINARY_LARGE_AIR_IDS, DMA_64_ALIGNED_AIR_IDS, DMA_64_ALIGNED_LARGE_AIR_IDS,
     DMA_64_ALIGNED_MEM_AIR_IDS, DMA_64_ALIGNED_MEM_CPY_AIR_IDS, DMA_64_ALIGNED_MEM_LARGE_AIR_IDS,
     DMA_64_ALIGNED_MEM_SET_AIR_IDS, DMA_AIR_IDS, DMA_PRE_POST_AIR_IDS, DMA_UNALIGNED_AIR_IDS,
-    DOT_BF_16_AIR_IDS, INPUT_DATA_AIR_IDS, JUMP_DEST_AIR_IDS, MEM_AIR_IDS, MEM_ALIGN_AIR_IDS,
-    MEM_ALIGN_BYTE_AIR_IDS, MEM_ALIGN_BYTE_LARGE_AIR_IDS, MEM_ALIGN_LARGE_AIR_IDS,
-    MEM_ALIGN_READ_BYTE_AIR_IDS, MEM_ALIGN_READ_BYTE_LARGE_AIR_IDS, MEM_ALIGN_WRITE_BYTE_AIR_IDS,
-    ROM_AIR_IDS, ROM_DATA_AIR_IDS, ZISK_AIRGROUP_ID,
+    DOT_BF_16_AIR_IDS, DOT_F_32_AIR_IDS, INPUT_DATA_AIR_IDS, JUMP_DEST_AIR_IDS, MEM_AIR_IDS,
+    MEM_ALIGN_AIR_IDS, MEM_ALIGN_BYTE_AIR_IDS, MEM_ALIGN_BYTE_LARGE_AIR_IDS,
+    MEM_ALIGN_LARGE_AIR_IDS, MEM_ALIGN_READ_BYTE_AIR_IDS, MEM_ALIGN_READ_BYTE_LARGE_AIR_IDS,
+    MEM_ALIGN_WRITE_BYTE_AIR_IDS, ROM_AIR_IDS, ROM_DATA_AIR_IDS, ZISK_AIRGROUP_ID,
 };
 
 // Per-built-in AIR-id maps.
@@ -76,6 +76,7 @@ const DMA_AIR_IDS_MAP: &[(usize, usize)] = &[
 const JUMP_DEST_AIR_IDS_MAP: &[(usize, usize)] = &[(ZISK_AIRGROUP_ID, JUMP_DEST_AIR_IDS[0])];
 
 const DOT_BF16_AIR_IDS_MAP: &[(usize, usize)] = &[(ZISK_AIRGROUP_ID, DOT_BF_16_AIR_IDS[0])];
+const DOT_F32_AIR_IDS_MAP: &[(usize, usize)] = &[(ZISK_AIRGROUP_ID, DOT_F_32_AIR_IDS[0])];
 
 /// Tuple of built-in SMs and their AIR-id coverage.
 pub type SMAirType = Cow<'static, [(usize, usize)]>;
@@ -88,9 +89,10 @@ pub const ARITH_POSITION: usize = 3;
 pub const DMA_POSITION: usize = 4;
 pub const JUMP_DEST_POSITION: usize = 5;
 pub const DOT_BF16_POSITION: usize = 6;
+pub const DOT_F32_POSITION: usize = 7;
 
 /// Number of built-in SMs registered before any precompile.
-pub const BUILTIN_COUNT: usize = 7;
+pub const BUILTIN_COUNT: usize = 8;
 
 /// Built-in state machines.
 pub enum BuiltinSMs<F: PrimeField64> {
@@ -108,6 +110,8 @@ pub enum BuiltinSMs<F: PrimeField64> {
     JumpDestManager(Arc<JumpDestManager<F>>),
     /// Experimental `dot_bf16` state machine.
     DotBf16Manager(Arc<DotBf16Manager<F>>),
+    /// Experimental `dot_f32` state machine.
+    DotF32Manager(Arc<DotF32Manager<F>>),
 }
 
 impl<F: PrimeField64> BuiltinSMs<F> {
@@ -121,6 +125,7 @@ impl<F: PrimeField64> BuiltinSMs<F> {
             (Cow::Borrowed(DMA_AIR_IDS_MAP), Self::DmaManager(DmaManager::new())),
             (Cow::Borrowed(JUMP_DEST_AIR_IDS_MAP), Self::JumpDestManager(JumpDestManager::new())),
             (Cow::Borrowed(DOT_BF16_AIR_IDS_MAP), Self::DotBf16Manager(DotBf16Manager::new())),
+            (Cow::Borrowed(DOT_F32_AIR_IDS_MAP), Self::DotF32Manager(DotF32Manager::new())),
         ]
     }
 
@@ -140,6 +145,9 @@ impl<F: PrimeField64> BuiltinSMs<F> {
             DOT_BF16_POSITION => {
                 <DotBf16Manager<F> as ComponentPlanBuilder<F>>::planner(is_asm_emulator)
             }
+            DOT_F32_POSITION => {
+                <DotF32Manager<F> as ComponentPlanBuilder<F>>::planner(is_asm_emulator)
+            }
             _ => panic!("planner_for_position: invalid builtin position {position}"),
         }
     }
@@ -154,6 +162,7 @@ impl<F: PrimeField64> BuiltinSMs<F> {
             Self::DmaManager(sm) => (**sm).configure_instances(pctx, plans),
             Self::JumpDestManager(sm) => (**sm).configure_instances(pctx, plans),
             Self::DotBf16Manager(sm) => (**sm).configure_instances(pctx, plans),
+            Self::DotF32Manager(sm) => (**sm).configure_instances(pctx, plans),
         }
     }
 
@@ -167,6 +176,7 @@ impl<F: PrimeField64> BuiltinSMs<F> {
             Self::DmaManager(sm) => (**sm).build_instance(ictx),
             Self::JumpDestManager(sm) => (**sm).build_instance(ictx),
             Self::DotBf16Manager(sm) => (**sm).build_instance(ictx),
+            Self::DotF32Manager(sm) => (**sm).build_instance(ictx),
         }
     }
 }

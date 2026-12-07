@@ -5480,6 +5480,35 @@ impl ZiskRom2Asm {
                 ctx.c.is_saved = true;
                 ctx.flag_is_always_zero = true;
             }
+            ZiskOp::DotF32 => {
+                // Experimental: b = address of the parameter block (see
+                // core/src/operations/dot_f32.rs). emulator-asm/src/dot_f32/ computes the result
+                // and, for the minimal trace, appends the parameter block, the result and both
+                // vectors. It clobbers rax (b), rcx, rdx (flag), rsi, rdi and r9.
+                *code += &ctx.full_line_comment("DotF32: rdi = b".to_string());
+                *code += &format!(
+                    "\tmov rdi, {} {}\n",
+                    ctx.b.string_value,
+                    ctx.comment_str("rdi = b = parameter block address")
+                );
+                match ctx.mode {
+                    AsmGenerationMethod::AsmMinimalTraces => {
+                        assert_eq!(REG_MEM_READS_ADDRESS, "r12");
+                        assert_eq!(REG_MEM_READS_SIZE, "r13");
+                        assert_eq!(REG_STEP, "r14");
+                        *code += "\tcall dot_f32_mtrace\n";
+                    }
+                    AsmGenerationMethod::AsmRomHistogram | AsmGenerationMethod::AsmFast => {
+                        *code += "\tcall dot_f32_fast\n";
+                    }
+                    AsmGenerationMethod::AsmMemOp | AsmGenerationMethod::AsmMemOpLight => {
+                        *code += "\tcall dot_f32_mops\n";
+                    }
+                }
+                *code += &format!("\tmov {}, rax {}\n", REG_C, ctx.comment_str("c = rax"));
+                ctx.c.is_saved = true;
+                ctx.flag_is_always_zero = true;
+            }
             ZiskOp::DotBf16 => {
                 // Experimental: b = address of the parameter block (see
                 // core/src/operations/dot_bf16.rs). emulator-asm/src/dot_bf16/ computes the result,

@@ -10,11 +10,11 @@ use zisk_common::DataBusTrait;
 use zisk_common::{BusDeviceMetrics, BusId, PayloadType, MEM_BUS_ID, OPERATION_BUS_ID, OP_TYPE};
 use zisk_core::{
     MemDataSection, ARITH_OP_TYPE_ID, BINARY_E_OP_TYPE_ID, BINARY_OP_TYPE_ID, DMA_OP_TYPE_ID,
-    DOT_BF16_OP_TYPE_ID, EVM_OP_TYPE_ID, PUB_OUT_OP_TYPE_ID,
+    DOT_BF16_OP_TYPE_ID, DOT_F32_OP_TYPE_ID, EVM_OP_TYPE_ID, PUB_OUT_OP_TYPE_ID,
 };
 use zisk_precomp_common::MemCounterProcessor;
 use zisk_precomp_dma::DmaCounterInputGen;
-use zisk_precomp_dot_bf16::DotBf16CounterInputGen;
+use zisk_precomp_dot_bf16::{DotBf16CounterInputGen, DotF32CounterInputGen};
 use zisk_precomp_evm::JumpDestCounterInputGen;
 use zisk_sm_arith::ArithCounterInputGen;
 use zisk_sm_binary::BinaryCounter;
@@ -53,6 +53,8 @@ pub struct StaticDataBus<D, F: PrimeField64> {
 
     /// Experimental `dot_bf16` counter.
     dot_bf16_counter: (usize, DotBf16CounterInputGen<F>),
+    /// Experimental `dot_f32` counter.
+    dot_f32_counter: (usize, DotF32CounterInputGen<F>),
 
     /// Precompile operation counters.
     precompiles: PrecompileCounters<F>,
@@ -77,6 +79,7 @@ impl<F: PrimeField64> StaticDataBus<PayloadType, F> {
             dma_counter: builtins.dma,
             jump_dest_counter: builtins.jump_dest,
             dot_bf16_counter: builtins.dot_bf16,
+            dot_f32_counter: builtins.dot_f32,
             precompiles,
             pending_transfers: VecDeque::new(),
         }
@@ -147,6 +150,12 @@ impl<F: PrimeField64> StaticDataBus<PayloadType, F> {
                     data_ext,
                     &mut MemCounterProcessor::new(self.mem_counter.1.as_mut()),
                 ),
+                DOT_F32_OP_TYPE_ID => self.dot_f32_counter.1.process_data(
+                    &bus_id,
+                    data,
+                    data_ext,
+                    &mut MemCounterProcessor::new(self.mem_counter.1.as_mut()),
+                ),
                 op => self.precompiles.dispatch_op(op, &bus_id, data, self.mem_counter.1.as_mut()),
             },
             _ => true,
@@ -192,6 +201,7 @@ impl<F: PrimeField64> DataBusTrait<PayloadType, Box<dyn BusDeviceMetrics>>
         counters.push((self.dma_counter.0, Box::new(self.dma_counter.1)));
         counters.push((self.jump_dest_counter.0, Box::new(self.jump_dest_counter.1)));
         counters.push((self.dot_bf16_counter.0, Box::new(self.dot_bf16_counter.1)));
+        counters.push((self.dot_f32_counter.0, Box::new(self.dot_f32_counter.1)));
 
         if let Some(mem_counter) = self.mem_counter.1 {
             counters.insert(0, (self.mem_counter.0, Box::new(mem_counter)));

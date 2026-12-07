@@ -1,0 +1,196 @@
+require "std_lookup.pil"
+require "std_range_check.pil"
+require "opids.pil"
+require "operations.pil"
+require "dot_bf16/pil/dot_bf16.pil"
+
+// dot_f32 state machine: dot_bf16's bucket accumulator with FP32 operands. Calls with n a
+// multiple of 2 in [2, 2·DOT_F32_MAX_WORDS], flags = 0, block = 0 and out = 0, with finite inputs
+// and a finite f32 result; any other call has no witness, as for dot_bf16.
+//
+// A call is max(n/2, 34) rows: rows 0..n/2 (mac = 1) each read one word of x and of y, two FP32
+// values each, and rows 0..34 take out one bucket sum each.
+//
+// Semantics: c = RNE_f32(Σ x[i]·y[i]), products and sum exact, an exact zero gives +0.0.
+//
+// A product of two finite FP32 values is sig·2^(pos - 298), sig = sx·sy < 2^48 and
+// pos = max(ex,1) + max(ey,1) - 2 in [0, 506]. sig is split into three 16-bit limbs L_l, and limb l
+// goes to bucket pos / 16 + l as L_l·2^(pos % 16), a signed value below 2^31 in magnitude, so the
+// field never sees a whole 48-bit product times its shift. Each bucket takes at most 3 limbs per
+// product, at most 4096 products, so its sum is below 2^46 and t = sum·2^(16 - r) below 2^62.
+// The carry chain, the rounding window and the result are dot_bf16's, with the accumulator's
+// f32 subnormal lsb at bit 149 instead of 117.
+
+// Keeps every bucket sum below 2^46 and every carry below 2^47, far from the field's size
+const int DOT_F32_MAX_WORDS = 2048;
+const int DOT_F32_MIN_U = 149;             // accumulator bit of 2^-149, the f32 subnormal lsb
+const int DOT_F32_BUCKETS = 34;            // pos / 16 <= 31, plus limbs 1 and 2
+
+airtemplate DotF32(const int N = 2**21, const int with_bus = 1) {
+    assert(N >= DOT_F32_MAX_WORDS);
+    col fixed FIRST = [1, 0...];
+    col fixed LAST = [0..., 1];
+
+    // Call framing, as in DotBf16
+    col witness bits(1) in_use, start, end, mac, call;
+    col witness step, pw, xw, yw, idx, nr;
+
+    // The 4 FP32 values of a row, x then y: sign, exponent, mantissa (low 16 and high 7 bits),
+    // max(e, 1), hidden bit
+    col witness bits(1) sg[4];
+    col witness bits(8) e[4];
+    col witness bits(16) ml[4];
+    col witness bits(7) mh[4];
+    col witness bits(8) ee[4];
+    col witness bits(1) hid[4];
+
+    // The 2 products: bucket, 2^(pos % 16), the significand product's 16-bit limbs, each limb
+    // times 2^(pos % 16), and that value signed
+    col witness bits(5) bk[2];
+    col witness bits(16) p2[2];
+    col witness bits(16) pl[2][3];
+    col witness bits(32) v[2][3];
+    col witness bits(64) sv[2][3];
+
+    // Limb k = idx, as in DotBf16; the carry's range is 2^47
+    col witness sk, t, cy, ls, st_inv;
+    col witness bits(16) cc[3];
+    col witness bits(16) d;
+    col witness bits(15) gr;
+    col witness bits(1) zl, zg, z0, z1, zz;
+
+    col witness bits(1) S, G, ST, HO, sub, RU;
+    col witness ua, rsh, sh, hx, h1r, u_inv, z_inv;
+    col witness bits(16) cl[2];
+
+    in_use * (1 - in_use) === 0;
+    start * (1 - start) === 0;
+    mac * (1 - mac) === 0;
+    for (int i = 0; i < 4; i++) {
+        sg[i] * (1 - sg[i]) === 0;
+    }
+    zl * (1 - zl) === 0;
+    zg * (1 - zg) === 0;
+    z0 * (1 - z0) === 0;
+    z1 * (1 - z1) === 0;
+    zz * (1 - zz) === 0;
+    S * (1 - S) === 0;
+    G * (1 - G) === 0;
+    ST * (1 - ST) === 0;
+    HO * (1 - HO) === 0;
+    sub * (1 - sub) === 0;
+
+    start === FIRST + (1 - FIRST) * 'end;
+    LAST * (1 - end) === 0;
+    call === start * in_use;
+    const expr keep = 1 - start;
+    keep * (in_use - 'in_use) === 0;
+    keep * (step - 'step) === 0;
+    keep * (pw - 'pw) === 0;
+    keep * (xw - 'xw) === 0;
+    keep * (yw - 'yw) === 0;
+    keep * (S - 'S) === 0;
+    keep * (sh - 'sh) === 0;
+    keep * (ua - 'ua) === 0;
+    keep * (G - 'G) === 0;
+    keep * (ST - 'ST) === 0;
+    keep * (HO - 'HO) === 0;
+    keep * (hx - 'hx) === 0;
+    keep * (h1r - 'h1r) === 0;
+    keep * (sub - 'sub) === 0;
+    idx === keep * ('idx + 1);
+
+    start * (mac - in_use) === 0;
+    keep * mac * (1 - 'mac) === 0;
+    keep * (nr - 'nr + 'mac) === 0;
+    in_use * end * (nr - mac) === 0;
+    range_check(nr, 1, DOT_F32_MAX_WORDS, call);
+
+    // Values and products
+    for (int i = 0; i < 4; i++) {
+        lookup_assumes(DOT_BF16_TABLE_ID, [DOT_BF16_KIND_EXP, e[i], ee[i], hid[i]], sel: mac, sel_is_binary: 1);
+        range_check(ml[i], 0, 2**16 - 1, mac);
+        range_check(mh[i], 0, 2**7 - 1, mac);
+    }
+    expr f32[4];
+    for (int i = 0; i < 4; i++) {
+        f32[i] = sg[i] * 2**31 + e[i] * 2**23 + mh[i] * 2**16 + ml[i];
+    }
+    for (int j = 0; j < 2; j++) {
+        const expr sig_x = 2**23 * hid[j] + 2**16 * mh[j] + ml[j];
+        const expr sig_y = 2**23 * hid[2 + j] + 2**16 * mh[2 + j] + ml[2 + j];
+        const expr neg = sg[j] + sg[2 + j] - 2 * sg[j] * sg[2 + j];
+        lookup_assumes(DOT_BF16_TABLE_ID, [DOT_BF16_KIND_POS, ee[j] + ee[2 + j] - 2, bk[j], p2[j]], sel: mac, sel_is_binary: 1);
+        // Both sides are below 2^48, so the equality holds over the integers
+        sig_x * sig_y === pl[j][0] + 2**16 * pl[j][1] + 2**32 * pl[j][2];
+        for (int l = 0; l < 3; l++) {
+            range_check(pl[j][l], 0, 2**16 - 1, mac);
+            v[j][l] === pl[j][l] * p2[j];
+            sv[j][l] === v[j][l] - 2 * neg * v[j][l];
+            lookup(DOT_F32_BUCKET_ID, [step, bk[j] + l], mul: mac * sv[j][l]);
+        }
+    }
+    lookup(DOT_F32_BUCKET_ID, [step, idx], mul: -(in_use * sk));
+
+    // Carry chain over the limbs of M'
+    t === sk * sh;
+    t * (1 - 2 * S) + keep * 'cy === d + 2**16 * cy;
+    in_use * (cy + 2**47 - (cc[0] + 2**16 * cc[1] + 2**32 * cc[2])) === 0;
+    range_check(d, 0, 2**16 - 1, in_use);
+    range_check(cc[0], 0, 2**16 - 1, in_use);
+    range_check(cc[1], 0, 2**16 - 1, in_use);
+    range_check(cc[2], 0, 2**16 - 1, in_use);
+    in_use * end * cy === 0;
+
+    // Zones, rounding and the result, as in DotBf16
+    zl + zg + z0 + z1 + zz === in_use;
+    start * (zl - in_use) === 0;
+    keep * (zg - 'zl + zl) === 0;
+    keep * (z0 - 'zg) === 0;
+    keep * (z1 - 'z0) === 0;
+    keep * (zz - 'z1 - 'zz) === 0;
+    in_use * end * (1 - zz) === 0;
+    zg * (ua - idx) === 0;
+
+    const expr H0 = 2 * hx + HO;
+    const expr H1 = 128 * (1 - sub) + h1r;
+    ls === keep * 'ls + zl * d;
+    zg * (d - 2**15 * G - gr) === 0;
+    range_check(gr, 0, 2**15 - 1, zg);
+    z0 * (d - H0) === 0;
+    z1 * (d - H1) === 0;
+    zz * d === 0;
+
+    const expr stv = ls + gr;
+    zg * (stv * st_inv - ST) === 0;
+    zg * stv * (1 - ST) === 0;
+
+    RU === G * (ST + HO - ST * HO);
+    const expr u = 16 * ua + rsh;
+    const expr q = H0 + 2**16 * H1 + RU;
+    const expr c31 = (u - DOT_F32_MIN_U) * 2**23 + q;
+    const expr c = S * 2**31 + c31;
+    lookup_assumes(DOT_BF16_TABLE_ID, [DOT_BF16_KIND_SHIFT, rsh, sh, 0], sel: call, sel_is_binary: 1);
+    call * ((u - DOT_F32_MIN_U) * u_inv - 1 + sub) === 0;
+    call * sub * (u - DOT_F32_MIN_U) === 0;
+    range_check(hx, 0, 2**15 - 1, call);
+    range_check(u - DOT_F32_MIN_U, 0, 255, call);
+    range_check(h1r, 0, 255, call);
+    range_check(H1, 0, 255, call);
+    call * (c31 - cl[0] - 2**16 * cl[1]) === 0;
+    range_check(cl[0], 0, 2**16 - 1, call);
+    range_check(cl[1], 0, 0x7F7F, call);
+    S * (1 - (H0 + H1 + G + ST) * z_inv) === 0;
+
+    if (with_bus) {
+        proves_operation(op: OP_DOT_F32, a: [0, 0], b: [8 * pw, 0], c: [c, 0], flag: 0, main_step: step, mul: call);
+        precompiled_mem_load(addr: 8 * pw, main_step: step, value: [8 * xw, 0], sel: call);
+        precompiled_mem_load(addr: 8 * pw + 8, main_step: step, value: [8 * yw, 0], sel: call);
+        precompiled_mem_load(addr: 8 * pw + 16, main_step: step, value: [2 * nr, 0], sel: call);
+        precompiled_mem_load(addr: 8 * pw + 24, main_step: step, value: [0, 0], sel: call);
+        precompiled_mem_load(addr: 8 * pw + 32, main_step: step, value: [0, 0], sel: call);
+        precompiled_mem_load(addr: 8 * pw + 40, main_step: step, value: [0, 0], sel: call);
+        precompiled_mem_load(addr: 8 * (xw + idx), main_step: step, value: [f32[0], f32[1]], sel: mac);
+        precompiled_mem_load(addr: 8 * (yw + idx), main_step: step, value: [f32[2], f32[3]], sel: mac);
+    }
+}

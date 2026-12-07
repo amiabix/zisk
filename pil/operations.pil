@@ -151,6 +151,7 @@ const int OP_JUMP_DEST = 0xC0;
 const int OP_POSEIDON2_KOALABEAR = 0xC1;
 
 const int OP_DOT_BF16 = 0xC3;
+const int OP_DOT_F32 = 0xC4;
 
 const int OP_DMA_MEMCPY = 0xD0;
 const int OP_DMA_MEMCMP = 0xD1;

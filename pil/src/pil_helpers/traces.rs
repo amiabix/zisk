@@ -16,7 +16,7 @@ use std::fmt;
 #[allow(dead_code)]
 type FieldExtension<F> = [F; 3];
 
-pub const PILOUT_HASH: &str = "c0af0b41d5a69d857f9b005216bcd38c3a7ffaf307ff4a6d5c9afff2a973951b";
+pub const PILOUT_HASH: &str = "a999af3b68c4f0819357a2c199da6642d545bff3435fd3c9be04ff0eb214fb07";
 
 //AIRGROUP CONSTANTS
 
@@ -132,9 +132,11 @@ pub const JUMP_DEST_AIR_IDS: &[usize] = &[52];
 
 pub const DOT_BF_16_AIR_IDS: &[usize] = &[53];
 
-pub const VIRTUAL_TABLE_ZISK_0_AIR_IDS: &[usize] = &[54];
+pub const DOT_F_32_AIR_IDS: &[usize] = &[54];
 
-pub const VIRTUAL_TABLE_ZISK_1_AIR_IDS: &[usize] = &[55];
+pub const VIRTUAL_TABLE_ZISK_0_AIR_IDS: &[usize] = &[55];
+
+pub const VIRTUAL_TABLE_ZISK_1_AIR_IDS: &[usize] = &[56];
 
 
 //PUBLICS
@@ -772,27 +774,38 @@ trace_row!(DotBf16TraceRow<F> {
 
 pub type DotBf16Trace<R> = GenericTrace<R, 2097152, 0, 53>;
 
+trace_row!(DotF32FixedRow<F> {
+ FIRST: F, LAST: F, __L1__: F,
+});
+pub type DotF32Fixed<F> = GenericTrace<DotF32FixedRow<F>, 2097152, 0, 54>;
+
+trace_row!(DotF32TraceRow<F> {
+ in_use:bit, start:bit, end:bit, mac:bit, call:bit, step:u64, pw:u64, xw:u64, yw:u64, idx:u64, nr:u64, sg:[bit; 4], e:[u8; 4], ml:[u16; 4], mh:[ubit(7); 4], ee:[u8; 4], hid:[bit; 4], bk:[ubit(5); 2], p2:[u16; 2], pl:[[u16; 3]; 2], v:[[u32; 3]; 2], sv:[[u64; 3]; 2], sk:u64, t:u64, cy:u64, ls:u64, st_inv:u64, cc:[u16; 3], d:u16, gr:ubit(15), zl:bit, zg:bit, z0:bit, z1:bit, zz:bit, S:bit, G:bit, ST:bit, HO:bit, sub:bit, RU:bit, ua:u64, rsh:u64, sh:u64, hx:u64, h1r:u64, u_inv:u64, z_inv:u64, cl:[u16; 2],
+});
+
+pub type DotF32Trace<R> = GenericTrace<R, 2097152, 0, 54>;
+
 trace_row!(VirtualTableZisk0FixedRow<F> {
  COL_0_0_0: F, COL_0_0_1: F, COL_0_0_2: F, COL_0_0_3: F, COL_0_0_5: F, COL_0_0_7: F, COL_1_8_0: F, COL_1_8_1: F, COL_1_8_3: F, COL_1_8_5: F, COL_2_16_1: F, COL_2_16_3: F, COL_2_16_5: F, COL_3_24_1: F, COL_3_24_3: F, COL_3_24_5: F, COL_4_32_1: F, COL_4_32_3: F, COL_4_32_5: F, COL_5_40_1: F, COL_5_40_3: F, COL_5_40_5: F, COL_6_48_1: F, COL_6_48_3: F, COL_6_48_5: F, COL_7_56_1: F, COL_7_56_3: F, COL_7_56_5: F, COL_8_64_0: F, COL_8_64_1: F, COL_8_64_2: F, COL_8_64_3: F, COL_8_64_5: F, COL_8_64_6: F, COL_9_72_0: F, COL_9_72_1: F, COL_9_72_2: F, COL_9_72_3: F, COL_9_72_5: F, COL_9_72_6: F, COL_10_80_0: F, COL_10_80_1: F, COL_10_80_2: F, COL_10_80_3: F, COL_10_80_5: F, COL_10_80_6: F, COL_11_88_0: F, COL_11_88_1: F, COL_11_88_2: F, COL_11_88_3: F, COL_11_88_5: F, COL_11_88_6: F, COL_11_88_7: F, UID_11: F, __L1__: F,
 });
-pub type VirtualTableZisk0Fixed<F> = GenericTrace<VirtualTableZisk0FixedRow<F>, 2097152, 0, 54>;
+pub type VirtualTableZisk0Fixed<F> = GenericTrace<VirtualTableZisk0FixedRow<F>, 2097152, 0, 55>;
 
 trace_row!(VirtualTableZisk0TraceRow<F> {
  multiplicity:[F; 12],
 });
 
-pub type VirtualTableZisk0Trace<F> = GenericTrace<VirtualTableZisk0TraceRow<F>, 2097152, 0, 54>;
+pub type VirtualTableZisk0Trace<F> = GenericTrace<VirtualTableZisk0TraceRow<F>, 2097152, 0, 55>;
 
 trace_row!(VirtualTableZisk1FixedRow<F> {
  __ROW_INDEX__: F, COL_9_9_0: F, COL_14_14_0: F, COL_14_14_1: F, UID_14: F, COL_15_16_0: F, COL_15_16_1: F, COL_15_16_2: F, COL_15_16_3: F, COL_15_16_4: F, UID_15: F, COL_16_21_0: F, COL_16_21_1: F, COL_16_21_2: F, COL_16_21_3: F, COL_16_21_4: F, COL_16_21_5: F, UID_16: F, COL_17_27_0: F, COL_17_27_1: F, COL_17_27_2: F, COL_17_27_3: F, COL_17_27_4: F, COL_17_27_5: F, UID_17: F, COL_18_33_0: F, COL_18_33_1: F, COL_18_33_2: F, COL_18_33_3: F, COL_18_33_4: F, COL_18_33_5: F, COL_18_33_6: F, UID_18: F, COL_19_40_0: F, COL_19_40_1: F, COL_19_40_2: F, COL_19_40_3: F, COL_19_40_4: F, COL_19_40_5: F, COL_19_40_6: F, COL_20_47_0: F, COL_20_47_1: F, COL_20_47_4: F, COL_20_47_5: F, COL_20_47_6: F, COL_21_54_0: F, COL_21_54_1: F, COL_21_54_4: F, COL_21_54_5: F, COL_21_54_6: F, COL_22_61_0: F, COL_22_61_1: F, COL_22_61_2: F, COL_22_61_3: F, COL_22_61_4: F, COL_22_61_5: F, COL_22_61_6: F, UID_22: F, __L1__: F,
 });
-pub type VirtualTableZisk1Fixed<F> = GenericTrace<VirtualTableZisk1FixedRow<F>, 2097152, 0, 55>;
+pub type VirtualTableZisk1Fixed<F> = GenericTrace<VirtualTableZisk1FixedRow<F>, 2097152, 0, 56>;
 
 trace_row!(VirtualTableZisk1TraceRow<F> {
  multiplicity:[F; 23],
 });
 
-pub type VirtualTableZisk1Trace<F> = GenericTrace<VirtualTableZisk1TraceRow<F>, 2097152, 0, 55>;
+pub type VirtualTableZisk1Trace<F> = GenericTrace<VirtualTableZisk1TraceRow<F>, 2097152, 0, 56>;
 
 trace_row!(RomRomTraceRow<F> {
  is_data: F, line: F, a_offset_imm0: F, a_imm1: F, b_offset_imm0: F, b_imm1: F, ind_width: F, op: F, store_offset: F, jmp_offset1: F, jmp_offset2: F, flags: F,
@@ -1132,6 +1145,10 @@ values!(DotBf16AirGroupValues<F> {
  gsum_result: FieldExtension<F>,
 });
 
+values!(DotF32AirGroupValues<F> {
+ gsum_result: FieldExtension<F>,
+});
+
 values!(VirtualTableZisk0AirGroupValues<F> {
  gsum_result: FieldExtension<F>,
 });
@@ -1406,6 +1423,11 @@ pub const PACKED_INFO: &[(usize, usize, PackedInfoConst)] = &[
         num_packed_words: 31,
         unpack_info: &[1, 1, 1, 1, 1, 64, 64, 64, 64, 64, 64, 1, 1, 1, 1, 1, 1, 1, 1, 8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 16, 16, 16, 16, 32, 32, 32, 32, 64, 64, 64, 64, 64, 64, 64, 64, 64, 16, 16, 16, 16, 15, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 64, 64, 64, 64, 64, 64, 64, 16, 16],
     }),
+    (0, 54, PackedInfoConst {
+        is_packed: true,
+        num_packed_words: 34,
+        unpack_info: &[1, 1, 1, 1, 1, 64, 64, 64, 64, 64, 64, 1, 1, 1, 1, 8, 8, 8, 8, 16, 16, 16, 16, 7, 7, 7, 7, 8, 8, 8, 8, 1, 1, 1, 1, 5, 5, 16, 16, 16, 16, 16, 16, 16, 16, 32, 32, 32, 32, 32, 32, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 16, 16, 16, 16, 15, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 64, 64, 64, 64, 64, 64, 64, 16, 16],
+    }),
 ];
 
 /// Display name for every `(airgroup_id, air_id)` pair, derived directly from the
@@ -1465,6 +1487,7 @@ pub const AIR_NAMES: &[(usize, usize, &str)] = &[
     (0, 51, "DmaPrePost"),
     (0, 52, "JumpDest"),
     (0, 53, "DotBf16"),
-    (0, 54, "VirtualTableZisk0"),
-    (0, 55, "VirtualTableZisk1"),
+    (0, 54, "DotF32"),
+    (0, 55, "VirtualTableZisk0"),
+    (0, 56, "VirtualTableZisk1"),
 ];

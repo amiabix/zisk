@@ -121,6 +121,8 @@ pub const OPERATION_BUS_ADD_256_DATA_SIZE: usize = OPERATION_PRECOMPILED_BUS_DAT
 /// dot_bf16 operation data size: the parameter block's first 6 words and the result. The two
 /// vectors follow as data_ext.
 pub const OPERATION_BUS_DOT_BF16_DATA_SIZE: usize = OPERATION_PRECOMPILED_BUS_DATA_SIZE + 7;
+/// dot_f32 operation data size: the same layout as dot_bf16's.
+pub const OPERATION_BUS_DOT_F32_DATA_SIZE: usize = OPERATION_BUS_DOT_BF16_DATA_SIZE;
 
 /// DMA operation data size for memory copy operations.
 pub const DMA_ENCODED: usize = OPERATION_PRECOMPILED_BUS_DATA_SIZE;
@@ -1141,7 +1143,7 @@ impl OperationBusData<u64> {
                 }
             },
 
-            ZiskOperationType::DotBf16 => {
+            ZiskOperationType::DotBf16 | ZiskOperationType::DotF32 => {
                 debug_assert_eq!(ctx.precompiled.input_data.len(), 7);
                 buffer[0..OPERATION_PRECOMPILED_BUS_DATA_SIZE]
                     .copy_from_slice(&[op, op_type, a, b, step]);
