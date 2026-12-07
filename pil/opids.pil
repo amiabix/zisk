@@ -47,6 +47,10 @@ const int JUMP_DEST_CONT_ID = 8100;
 const int JUMP_DEST_COMPRESSOR_TABLE_ID = 8101;
 const int JUMP_DEST_BITMAP_TABLE_ID = 8102;
 
+// dot_bf16
+const int DOT_BF16_TABLE_ID = 8300;
+const int DOT_BF16_BUCKET_ID = 8301;
+
 // Ranges
 const int DUAL_RANGE_7_BITS_ID = 77;
 const int DUAL_RANGE_BYTE_ID = 88;

@@ -108,4 +108,60 @@ dot_bf16_mtrace:
     add     r13, rdx
     ret
 
+# The BF16 proving circuit reads six parameter words, then n/4 words
+# from each vector at the same memory step. Aliased ranges count twice.
+.global dot_bf16_mops
+dot_bf16_mops:
+    SAVE_FOR_C
+    mov     eax, 0xffffffd0
+    cmp     rdi, rax
+    ja      .Lunsupported
+    test    dil, 7
+    jnz     .Lunsupported
+    mov     rsi, [rdi + 24]
+    or      rsi, [rdi + 32]
+    or      rsi, [rdi + 40]
+    jnz     .Lunsupported
+    mov     rdx, [rdi + 16]
+    lea     rax, [rdx - 4]
+    cmp     rax, 4092
+    ja      .Lunsupported
+    test    dl, 3
+    jnz     .Lunsupported
+    mov     rsi, [rdi]
+    mov     r8, [rdi + 8]
+    mov     rax, rsi
+    or      rax, r8
+    test    al, 7
+    jnz     .Lunsupported
+    # Highest base whose whole vector fits in the 32-bit memory bus.
+    mov     eax, 1
+    shl     rax, 32
+    sub     rax, rdx
+    sub     rax, rdx
+    cmp     rsi, rax
+    ja      .Lunsupported
+    cmp     r8, rax
+    ja      .Lunsupported
+
+    MOPS_STEP_HEADERS
+    mov     r9, MOPS_ALIGNED_BLOCK_READ + (6 << MOPS_BLOCK_WORDS_RS)
+    or      r9, rdi
+    MOPS_REC_BLOCK r9
+    shr     rdx, 2
+    shl     rdx, MOPS_BLOCK_WORDS_RS
+    mov     rcx, MOPS_ALIGNED_BLOCK_READ
+    or      rdx, rcx
+    mov     r9, rdx
+    or      r9, rsi
+    MOPS_REC_BLOCK r9
+    mov     r9, rdx
+    or      r9, r8
+    MOPS_REC_BLOCK r9
+    call    dot_bf16_compute
+    RESTORE_FROM_C
+    ret
+.Lunsupported:
+    ud2
+
 .section .note.GNU-stack,"",%progbits

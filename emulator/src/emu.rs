@@ -2537,8 +2537,9 @@ impl<'a> Emu<'a> {
         self.store_c_mem_reads_consume_databus(instruction, mem_reads, mem_reads_index, data_bus);
 
         // Get operation bus data
-        if instruction.op_type > ZiskOperationType::Internal
-            && instruction.op_type < ZiskOperationType::FcallParam
+        if (instruction.op_type > ZiskOperationType::Internal
+            && instruction.op_type < ZiskOperationType::FcallParam)
+            || instruction.op_type == ZiskOperationType::DotBf16
         {
             let operation_payload: &[u64] = OperationBusData::write_instruction_payload(
                 instruction,
@@ -2615,8 +2616,9 @@ impl<'a> Emu<'a> {
         self.store_c_mem_reads_consume_no_mem_ops(instruction, mem_reads, mem_reads_index);
 
         // Get operation bus data
-        if instruction.op_type > ZiskOperationType::Internal
-            && instruction.op_type < ZiskOperationType::FcallParam
+        if (instruction.op_type > ZiskOperationType::Internal
+            && instruction.op_type < ZiskOperationType::FcallParam)
+            || instruction.op_type == ZiskOperationType::DotBf16
         {
             let operation_payload: &[u64] = OperationBusData::write_instruction_payload(
                 instruction,
@@ -2753,8 +2755,9 @@ impl<'a> Emu<'a> {
         self.store_c_mem_reads_consume_databus(instruction, mem_reads, mem_reads_index, data_bus);
 
         // Get operation bus data
-        if instruction.op_type > ZiskOperationType::Internal
-            && instruction.op_type < ZiskOperationType::FcallParam
+        if (instruction.op_type > ZiskOperationType::Internal
+            && instruction.op_type < ZiskOperationType::FcallParam)
+            || instruction.op_type == ZiskOperationType::DotBf16
         {
             let operation_payload: &[u64] = OperationBusData::write_instruction_payload(
                 instruction,

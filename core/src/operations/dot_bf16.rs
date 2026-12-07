@@ -21,9 +21,8 @@
 //! planned state machine can read one word of BF16 values per row (4 multiply-adds): the
 //! addresses 8-byte aligned (unless `n` is 0), `n` and `block` multiples of 4, or of the FP4
 //! block (32 or 16), and `n` at most 2^20. A last, partial word of scales is read in full and its
-//! extra bytes are ignored. There is no state machine yet: the operation runs in the emulator and
-//! its cost is estimated, but a program using it cannot be proven, and the modes of this emulator
-//! that generate or consume proof inputs panic.
+//! extra bytes are ignored. The modes of this emulator that generate or consume proof inputs
+//! support only BF16 weights (flags 0) with no block results (out 0), and panic otherwise.
 //!
 //! The minimal trace of one call, as for `dot_f8`, is a header of `input_size` = 7 words (the
 //! first 6 words of the parameter block and the result), followed by the data as words
@@ -95,14 +94,16 @@ impl DotBf16Params {
 
 /// Reads and checks the parameter block at `addr`: 6 words, or 7 for FP4 weights.
 fn dot_bf16_params(ctx: &InstContext, addr: u64) -> DotBf16Params {
-    let where_ = || format!("(PC:0x{:08X} STEP:{})", ctx.pc, ctx.step);
     assert!(addr & 0x7 == 0, "dot_bf16: parameter block 0x{addr:08X} is not 8-byte aligned");
-    let x = ctx.mem.read(addr, 8);
-    let y = ctx.mem.read(addr + 8, 8);
-    let n = ctx.mem.read(addr + 16, 8);
-    let flags = ctx.mem.read(addr + 24, 8);
-    let block = ctx.mem.read(addr + 32, 8);
-    let out = ctx.mem.read(addr + 40, 8);
+    let w: [u64; 6] = std::array::from_fn(|i| ctx.mem.read(addr + 8 * i as u64, 8));
+    let scales = if w[3] == DOT_BF16_FLAGS_BF16 { 0 } else { ctx.mem.read(addr + 48, 8) };
+    check_params(w, scales, ctx)
+}
+
+/// Checks the first 6 words of a parameter block and the scales address (0 for BF16 weights).
+fn check_params(w: [u64; 6], scales: u64, ctx: &InstContext) -> DotBf16Params {
+    let where_ = || format!("(PC:0x{:08X} STEP:{})", ctx.pc, ctx.step);
+    let [x, y, n, flags, block, out] = w;
     assert!(
         flags == DOT_BF16_FLAGS_BF16
             || flags == DOT_BF16_FLAGS_MXFP4
@@ -110,7 +111,6 @@ fn dot_bf16_params(ctx: &InstContext, addr: u64) -> DotBf16Params {
         "dot_bf16: flags={flags} must be 0 (BF16), 1 (MXFP4) or 2 (NVFP4) {}",
         where_()
     );
-    let scales = if flags == DOT_BF16_FLAGS_BF16 { 0 } else { ctx.mem.read(addr + 48, 8) };
     let block = if block == 0 { n } else { block };
     // Values per unit: a word of BF16 (4), or a whole FP4 block (32 or 16)
     let unit =
@@ -130,6 +130,26 @@ fn dot_bf16_params(ctx: &InstContext, addr: u64) -> DotBf16Params {
         where_()
     );
     DotBf16Params { x, y, n, flags, block, out, scales }
+}
+
+/// The calls the minimal trace supports: BF16 weights (flags 0), no block results (out 0), and
+/// both vectors inside the address space.
+fn assert_traceable(p: &DotBf16Params, ctx: &InstContext) {
+    assert!(
+        p.flags == DOT_BF16_FLAGS_BF16
+            && p.out == 0
+            && p.x.checked_add(2 * p.n).is_some()
+            && p.y.checked_add(2 * p.n).is_some(),
+        "dot_bf16: the minimal trace supports only flags=0 and out=0, with x and y in the address \
+         space; got flags={}, out=0x{:08X}, x=0x{:08X}, y=0x{:08X}, n={} (PC:0x{:08X} STEP:{})",
+        p.flags,
+        p.out,
+        p.x,
+        p.y,
+        p.n,
+        ctx.pc,
+        ctx.step
+    );
 }
 
 /// Reads `words` aligned words at `addr` as bytes.
@@ -176,12 +196,49 @@ pub fn opc_dot_bf16(ctx: &mut InstContext) {
             ctx.c = total as u64;
             ctx.flag = false;
         }
-        EmulationMode::GenerateMemReads | EmulationMode::ConsumeMemReads => {
-            panic!(
-                "dot_bf16 is experimental and emulator only: no state machine proves it yet \
-                 (PC:0x{:08X} STEP:{})",
-                ctx.pc, ctx.step
+        EmulationMode::GenerateMemReads => {
+            // The minimal trace of the assembly emulator (dot_bf16_mtrace_c): the parameter
+            // block's first 6 words as read, c, then x and y as words
+            let p = dot_bf16_params(ctx, ctx.b);
+            assert_traceable(&p, ctx);
+            let x = read_bf16(ctx, p.x, p.words());
+            let y = read_bf16(ctx, p.y, p.words());
+            let total = dot_bf16_reference(&x, &y, p.n as usize, p.block as usize, None);
+            let data = &mut ctx.precompiled.input_data;
+            data.clear();
+            data.extend((0..6).map(|i| ctx.mem.read(ctx.b + 8 * i, 8)));
+            data.push(total as u64);
+            ctx.mem.push_from_mem(data, p.x, 8 * p.words());
+            ctx.mem.push_from_mem(data, p.y, 8 * p.words());
+            ctx.precompiled.output_data.clear();
+            ctx.precompiled.step = ctx.step;
+            ctx.c = total as u64;
+            ctx.flag = false;
+        }
+        EmulationMode::ConsumeMemReads => {
+            // input_data is the 7-word header; x and y follow it in the trace, n/4 words each,
+            // and go to the operation bus as data_ext. c is taken from the trace unchecked: the
+            // state machine proves it from the data
+            let h = &ctx.precompiled.input_data;
+            assert!(
+                h.len() == 7,
+                "dot_bf16: minimal trace header has {} words, expected 7 (PC:0x{:08X} STEP:{})",
+                h.len(),
+                ctx.pc,
+                ctx.step
             );
+            let c = h[6];
+            let p = check_params([h[0], h[1], h[2], h[3], h[4], h[5]], 0, ctx);
+            assert_traceable(&p, ctx);
+            assert!(
+                c >> 32 == 0,
+                "dot_bf16: minimal trace result 0x{c:X} is not f32 bits (PC:0x{:08X} STEP:{})",
+                ctx.pc,
+                ctx.step
+            );
+            ctx.data_ext_len = 2 * p.words() as usize;
+            ctx.c = c;
+            ctx.flag = false;
         }
     }
 }
@@ -211,4 +268,164 @@ pub fn ops_dot_bf16(ctx: &InstContext, stats: &mut dyn OpStats) {
         }
     }
     stats.set_variable_cost(p.n.div_ceil(DOT_BF16_MACS_PER_ROW) * DOT_BF16_ROW_COST);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RAM_ADDR;
+
+    const P: u64 = RAM_ADDR;
+    const X: u64 = RAM_ADDR + 0x100;
+    const Y: u64 = RAM_ADDR + 0x200;
+
+    /// A context in `mode` with the parameter block at `P`, x at `X` and y at `Y`.
+    fn ctx(mode: EmulationMode, params: [u64; 6], x: &[u16], y: &[u16]) -> InstContext {
+        let mut ctx = InstContext::new();
+        ctx.mem.add_write_section(RAM_ADDR, 0x1000);
+        for (i, w) in params.iter().enumerate() {
+            ctx.mem.write(P + 8 * i as u64, *w, 8);
+        }
+        for (i, (a, b)) in x.iter().zip(y).enumerate() {
+            ctx.mem.write(X + 2 * i as u64, *a as u64, 2);
+            ctx.mem.write(Y + 2 * i as u64, *b as u64, 2);
+        }
+        ctx.b = P;
+        ctx.emulation_mode = mode;
+        ctx
+    }
+
+    fn bf16(v: &[f32]) -> Vec<u16> {
+        v.iter().map(|&f| zisk_definitions::bf16_from_f32(f)).collect()
+    }
+
+    fn words(v: &[u16]) -> Vec<u64> {
+        v.chunks(4).map(|c| c.iter().rev().fold(0, |w, &b| w << 16 | b as u64)).collect()
+    }
+
+    /// Runs Generate, then Consume on the header it produced; returns the generated trace.
+    fn round_trip(params: [u64; 6], x: &[u16], y: &[u16]) -> Vec<u64> {
+        let mut g = ctx(EmulationMode::GenerateMemReads, params, x, y);
+        opc_dot_bf16(&mut g);
+        let mut m = ctx(EmulationMode::Mem, params, x, y);
+        opc_dot_bf16(&mut m);
+        assert_eq!(g.c, m.c);
+        let trace = g.precompiled.input_data.clone();
+        let mut c = InstContext::new();
+        c.emulation_mode = EmulationMode::ConsumeMemReads;
+        c.precompiled.input_data = trace[..7].to_vec();
+        opc_dot_bf16(&mut c);
+        assert_eq!(c.c, g.c);
+        assert_eq!(7 + c.data_ext_len, trace.len());
+        trace
+    }
+
+    #[test]
+    fn the_trace_is_the_header_then_x_and_y_as_words() {
+        let x = bf16(&[1.0, -2.0, 0.5, 3.0, 1e-3, 7.0, -0.25, 2.0]);
+        let y = bf16(&[4.0, 1.5, -8.0, 0.125, 2.0, -1.0, 16.0, 3.0]);
+        for block in [0, 4, 8] {
+            let params = [X, Y, 8, 0, block, 0];
+            let trace = round_trip(params, &x, &y);
+            let c = dot_bf16_reference(&x, &y, 8, 0, None) as u64;
+            let mut want = params.to_vec();
+            want.push(c);
+            want.extend(words(&x));
+            want.extend(words(&y));
+            assert_eq!(trace, want);
+        }
+    }
+
+    #[test]
+    fn an_empty_call_has_only_the_header() {
+        assert_eq!(round_trip([X, Y, 0, 0, 0, 0], &[], &[]), vec![X, Y, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_nan_input_gives_the_canonical_nan_in_the_trace() {
+        let x = bf16(&[1.0, f32::INFINITY, 0.5, 3.0]);
+        let y = bf16(&[1.0; 4]);
+        assert_eq!(round_trip([X, Y, 4, 0, 0, 0], &x, &y)[6], 0x7FC0_0000);
+    }
+
+    #[test]
+    fn consume_takes_c_from_the_trace_unchecked() {
+        // A wrong c passes through to the bus: the state machine, not the replay, rejects it
+        let mut c = InstContext::new();
+        c.emulation_mode = EmulationMode::ConsumeMemReads;
+        c.precompiled.input_data = vec![X, Y, 4, 0, 0, 0, 0x1234_5678];
+        opc_dot_bf16(&mut c);
+        assert_eq!((c.c, c.data_ext_len), (0x1234_5678, 2));
+    }
+
+    fn consume(header: Vec<u64>) {
+        let mut c = InstContext::new();
+        c.emulation_mode = EmulationMode::ConsumeMemReads;
+        c.precompiled.input_data = header;
+        opc_dot_bf16(&mut c);
+    }
+
+    #[test]
+    #[should_panic(expected = "header has 6 words")]
+    fn consume_rejects_a_truncated_header() {
+        consume(vec![X, Y, 4, 0, 0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not f32 bits")]
+    fn consume_rejects_a_c_wider_than_f32() {
+        consume(vec![X, Y, 4, 0, 0, 0, 1 << 32]);
+    }
+
+    #[test]
+    #[should_panic(expected = "must be at most 2^20")]
+    fn consume_rejects_n_not_a_multiple_of_4() {
+        consume(vec![X, Y, 6, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "must be at most 2^20")]
+    fn consume_rejects_n_over_the_maximum() {
+        consume(vec![X, Y, DOT_BF16_MAX_N + 4, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "must be 8-byte aligned")]
+    fn consume_rejects_unaligned_vectors() {
+        consume(vec![X + 2, Y, 4, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "address space")]
+    fn consume_rejects_a_vector_past_the_address_space() {
+        consume(vec![X, u64::MAX - 7, 4, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "supports only flags=0 and out=0")]
+    fn consume_rejects_fp4_weights() {
+        consume(vec![X, Y, 32, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "supports only flags=0 and out=0")]
+    fn consume_rejects_block_results() {
+        consume(vec![X, Y, 4, 0, 0, RAM_ADDR + 0x300, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "supports only flags=0 and out=0")]
+    fn generate_rejects_block_results() {
+        let v = bf16(&[1.0; 4]);
+        opc_dot_bf16(&mut ctx(EmulationMode::GenerateMemReads, [X, Y, 4, 0, 0, P + 0x300], &v, &v));
+    }
+
+    #[test]
+    #[should_panic(expected = "supports only flags=0 and out=0")]
+    fn generate_rejects_fp4_weights() {
+        let v = bf16(&[1.0; 32]);
+        let mut c = ctx(EmulationMode::GenerateMemReads, [X, Y, 32, 1, 0, 0], &v[..16], &v);
+        c.mem.write(P + 48, RAM_ADDR + 0x400, 8);
+        opc_dot_bf16(&mut c);
+    }
 }

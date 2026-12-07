@@ -15,3 +15,6 @@ cargo build --release --quiet --manifest-path "$DIR/Cargo.toml" --target-dir "$O
 "$OUT/target/release/dot-bf16-cases" "${1:-450000}" "$OUT/cases.bin"
 gcc -O2 -I"$SRC" "$DIR/check.c" "$SRC/dot_bf16.c" -o "$OUT/check"
 "$OUT/check" "$OUT/cases.bin"
+if [[ $(uname -sm) == "Linux x86_64" ]]; then
+    "$DIR/test-mops.sh"
+fi

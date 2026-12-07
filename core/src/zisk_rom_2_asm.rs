@@ -5503,10 +5503,7 @@ impl ZiskRom2Asm {
                         *code += "\tcall dot_bf16_fast\n";
                     }
                     AsmGenerationMethod::AsmMemOp | AsmGenerationMethod::AsmMemOpLight => {
-                        panic!(
-                            "dot_bf16 is experimental: the assembly emulator supports it only in \
-                             the fast, minimal trace and ROM histogram modes"
-                        );
+                        *code += "\tcall dot_bf16_mops\n";
                     }
                 }
                 *code += &format!("\tmov {}, rax {}\n", REG_C, ctx.comment_str("c = rax"));
